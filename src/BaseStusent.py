@@ -60,11 +60,13 @@ class SmallCNN(nn.Module):
 
         return x
 
-model= SmallCNN()
-model.eval()
-x= torch.randn(2, 3, 224, 224)
-output = model(x)
-print(output)
+
+if __name__ == "__main__":
+    model= SmallCNN()
+    model.eval()
+    x= torch.randn(2, 3, 224, 224)
+    output = model(x)
+    print(output)
 
 
 
