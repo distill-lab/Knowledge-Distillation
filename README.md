@@ -3,7 +3,7 @@
 An academic Deep Learning project investigating whether output-based Knowledge Distillation improves a small CNN compared with conventional training of the same architecture on BloodMNIST.
 
 - **Data:** eight-class BloodMNIST, RGB images at 224 × 224 pixels, official train/validation/test splits.
-- **Fixed teacher:** pretrained DenseNet-121 checkpoint with seed `71397589`.
+- **Fixed teacher:** pretrained DenseNet-121 selected on the shared 1,709-image validation subset. The active seed is in `configs/teachers.json`.
 - **Planned student:** four convolutional blocks, global average pooling, and an eight-class linear head.
 - **Primary metric:** Balanced Accuracy; supplementary Accuracy, per-class analysis, model size, and inference latency.
 - **Current status:** environment and pretrained teacher verified. Student training and KD experiments have not been implemented or run.
@@ -113,7 +113,9 @@ Use a separate new environment when changing compute builds. Raw-data exploratio
 
 ## Saved results and provenance
 
-The fixed teacher achieved **98.2223% test Balanced Accuracy** and **98.4215% test Accuracy**, matching the explicit source Balanced Accuracy. Three published checkpoints reproduce the reported reference mean **98.4756%** and sample SD **0.2251 percentage points**. These are inference checks of previously trained weights, not locally repeated teacher training.
+The filtered teacher comparison requires `configs/teachers.json` and both files in `results/filtered_validation/` in addition to the historical results. Reproduce the forward pass with `python src/verify_teacher.py --filtered-val --output results/filtered_recheck` (use a new output directory).
+
+The original reference teacher achieved **98.2223% test Balanced Accuracy** and **98.4215% test Accuracy**, matching the explicit source Balanced Accuracy. Three published checkpoints reproduce the reported reference mean **98.4756%** and sample SD **0.2251 percentage points**. These are inference checks of previously trained weights, not locally repeated teacher training.
 
 - [Teacher verification report](docs/teacher_verification.md)
 - `results/teacher_reference.json`: measured metrics, class mapping, environment and checkpoint manifests.
@@ -149,5 +151,5 @@ To restore the current Windows GPU package snapshot, first install the matching 
 
 - [pip requirements format](https://pip.pypa.io/en/stable/reference/requirements-file-format/)
 - [PyTorch installation by platform](https://pytorch.org/get-started/locally/)
-- [Fixed teacher model card](https://huggingface.co/sdoerrich97/colorist_densenet121_bloodmnist_s71397589)
+- [Original reference teacher model card](https://huggingface.co/sdoerrich97/colorist_densenet121_bloodmnist_s71397589)
 - [MedMNIST data](https://zenodo.org/records/10519652)

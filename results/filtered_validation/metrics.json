@@ -1,0 +1,23 @@
+{
+  "teacher_seed": 265017005,
+  "revision": "820902f7886c1348149f811c2bb13b2bcb7d403c",
+  "n_samples": 1709,
+  "class_names": {
+    "0": "basophil",
+    "1": "eosinophil",
+    "2": "erythroblast",
+    "3": "immature granulocytes(myelocytes, metamyelocytes and promyelocytes)",
+    "4": "lymphocyte",
+    "5": "monocyte",
+    "6": "neutrophil",
+    "7": "platelet"
+  },
+  "metrics": {
+    "teacher_265017005": {
+      "balanced_accuracy": 0.9947184077050595,
+      "nll": 0.024679205654172816,
+      "brier": 0.011310459606567905,
+      "ece": 0.004796802908813786
+    }
+  }
+}

@@ -13,6 +13,7 @@ from torch.utils.data import DataLoader, TensorDataset
 MODULE = Path(__file__).resolve().parents[1] / "src" / "verify_teacher.py"
 verification = None
 if MODULE.exists():
+    sys.path.insert(0, str(MODULE.parent))
     spec = importlib.util.spec_from_file_location("verify_teacher", MODULE)
     verification = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = verification

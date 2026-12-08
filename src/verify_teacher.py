@@ -17,6 +17,11 @@ from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_m
 from torch.utils.data import DataLoader
 from torchvision.transforms import v2
 import timm
+import pandas as pd
+from teacher_analysis import (
+    LOGIT_COLUMNS, PROBABILITY_COLUMNS, filtered_validation, probability_metrics,
+    selected_teacher_seed,
+)
 
 SEEDS = (71397589, 133560673, 265017005)
 
@@ -97,10 +102,10 @@ def classification_metrics(truth, predicted):
     }
 
 
-def evaluate_classifier(model, loader, device):
+def predict_logits(model, loader, device):
     model.eval()
-    probabilities, labels = [], []
-    with torch.inference_mode():
+    scores, labels = [], []
+    with torch.no_grad():
         for batch_index, (images, targets) in enumerate(loader):
             logits = model(images.to(device))
             expected_shape = (len(targets), 8)
@@ -109,11 +114,16 @@ def evaluate_classifier(model, loader, device):
             has_invalid_scores = not torch.isfinite(logits).all().item()
             if has_invalid_scores:
                 raise ValueError("Invalid teacher output")
-            probabilities.append(logits.softmax(dim=1).cpu().numpy())
+            scores.append(logits.cpu())
             labels.append(np.asarray(targets).reshape(-1))
             if (batch_index + 1) % 25 == 0:
                 print(f"  evaluated batches: {batch_index + 1}/{len(loader)}", flush=True)
-    probabilities, labels = np.concatenate(probabilities), np.concatenate(labels)
+    return torch.cat(scores), np.concatenate(labels)
+
+
+def evaluate_classifier(model, loader, device):
+    scores, labels = predict_logits(model, loader, device)
+    probabilities = scores.softmax(dim=1).numpy()
     return classification_metrics(labels, probabilities.argmax(axis=1)), probabilities
 
 
@@ -123,6 +133,29 @@ def save_predictions(path, labels, probabilities):
         writer.writerow(["index", "label", "prediction"] + [f"p_{i}" for i in range(8)])
         for index, (label, values) in enumerate(zip(labels, probabilities)):
             writer.writerow([index, int(label), int(values.argmax())] + values.tolist())
+
+
+def verify_filtered(args, device, seed):
+    model, config, manifest = load_teacher(args.checkpoint_root / f"seed_{seed}", device)
+    if config["seed"] != seed or manifest["seed"] != seed:
+        raise ValueError("Teacher checkpoint does not match the configured seed")
+    dataset = filtered_validation(load_bloodmnist_split(args.data, "val", config["normalization"]))
+    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
+    args.output.mkdir(parents=True, exist_ok=False)
+    report = {"teacher_seed": seed, "revision": manifest["revision"], "n_samples": len(dataset),
+              "class_names": INFO["bloodmnist"]["label"], "metrics": {}}
+    scores, labels = predict_logits(model, loader, device)
+    np.testing.assert_array_equal(labels, dataset.dataset.labels.reshape(-1)[dataset.indices])
+    probabilities = scores.double().softmax(dim=1).numpy()
+    metrics = probability_metrics(labels, probabilities)
+    frame = pd.DataFrame({"index": dataset.indices, "label": labels, "prediction": probabilities.argmax(1)})
+    frame[LOGIT_COLUMNS] = scores.numpy().astype(np.float64)
+    frame[PROBABILITY_COLUMNS] = probabilities
+    name = f"teacher_{seed}"
+    frame.to_csv(args.output / f"{name}.csv", index=False)
+    report["metrics"][name] = metrics
+    print(name, metrics, flush=True)
+    (args.output / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
 
 def main():
@@ -135,16 +168,20 @@ def main():
         help="Path to the local bloodmnist_224.npz file",
     )
     parser.add_argument("--checkpoint-root", type=Path, default=root / "checkpoints" / "teachers")
-    parser.add_argument("--output", type=Path, default=root / "results")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--filtered-val", action="store_true", help="Evaluate the selected teacher on the shared validation subset")
     parser.add_argument("--batch-size", type=int, default=32)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = root / "results"
+        if args.filtered_val:
+            args.output = args.output / "filtered_validation"
     if args.batch_size < 1:
         parser.error("batch size must be positive")
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable; no silent CPU fallback")
     if (args.output / "teacher_reference.json").exists():
         raise FileExistsError("Choose a new output directory to preserve previous results")
-    args.output.mkdir(parents=True, exist_ok=True)
     metadata = INFO["bloodmnist"]
     actual_md5 = file_hash(args.data, "md5")
     if actual_md5 != metadata["MD5_224"]:
@@ -156,9 +193,14 @@ def main():
     torch.backends.cudnn.allow_tf32 = False
     torch.manual_seed(0)
     device = torch.device("cuda:0")
+    seed = selected_teacher_seed(root)
+    if args.filtered_val:
+        verify_filtered(args, device, seed)
+        return
+    args.output.mkdir(parents=True, exist_ok=True)
     report = {
         "created_utc": datetime.now(timezone.utc).isoformat(),
-        "primary_teacher_seed": SEEDS[0],
+        "primary_teacher_seed": seed,
         "training_performed": False,
         "device": torch.cuda.get_device_name(device),
         "batch_size": args.batch_size,

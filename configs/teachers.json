@@ -1,6 +1,6 @@
 {
-  "primary_teacher_seed": 71397589,
-  "purpose_of_other_seeds": "reference evaluation only; no ensemble or teacher selection",
+  "primary_teacher_seed": 265017005,
+  "purpose_of_other_seeds": "reference checkpoints compared on filtered validation",
   "teachers": [
     {
       "repo_id": "sdoerrich97/colorist_densenet121_bloodmnist_s71397589",

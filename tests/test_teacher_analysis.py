@@ -25,6 +25,8 @@ class TeacherAnalysisTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.results = self.root / "results"
         self.results.mkdir()
+        (self.root / "configs").mkdir()
+        (self.root / "configs" / "teachers.json").write_text('{"primary_teacher_seed": 71397589}', encoding="utf-8")
         truth = [0] * 8 + list(range(1, 8))
         predicted = [0] * 9 + list(range(2, 8))
         probabilities = np.eye(8)[predicted]
@@ -78,8 +80,18 @@ class TeacherAnalysisTests(unittest.TestCase):
             content = (self.results / f"teacher_71397589_{split}_predictions.csv").read_bytes()
             (self.results / f"teacher_133560673_{split}_predictions.csv").write_bytes(content)
         (self.results / "teacher_reference.json").write_text(json.dumps(self.report), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "fixed"):
-            analysis.load_teacher_analysis(self.results)
+        bundle = analysis.load_teacher_analysis(self.results)
+        self.assertEqual(bundle["selected_seed"], 71397589)
+
+    def test_filtered_indices_and_probability_metrics(self):
+        keep = analysis.validation_indices()
+        self.assertEqual(len(keep), 1709)
+        self.assertEqual(sorted(set(range(1712)) - set(keep)), [896, 956, 1485])
+        labels = np.arange(8)
+        probs = 0.8 * np.eye(8) + 0.2 * np.roll(np.eye(8), 1, axis=1)
+        scores = analysis.probability_metrics(labels, probs)
+        np.testing.assert_allclose([scores[k] for k in ("balanced_accuracy", "nll", "brier", "ece")],
+                                   [1.0, -np.log(0.8), 0.08, 0.2])
 
     def test_invalid_class_map_or_missing_results_fail_without_download(self):
         del self.report["data"]["class_names"]["7"]
