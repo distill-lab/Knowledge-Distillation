@@ -5,9 +5,11 @@ import csv
 from torchvision.transforms import v2
 from torch.utils.data import BatchSampler, DataLoader, Subset, TensorDataset
 from BaseStusent import SmallCNN
+from losses import distillation_loss
 from tqdm import tqdm
 from sklearn.metrics import classification_report, confusion_matrix,balanced_accuracy_score
-from teacher_analysis import filtered_validation
+from teacher_analysis import filtered_validation, selected_teacher_seed
+from datetime import datetime
 
 
 def as_tensor_dataset(dataset):
@@ -43,6 +45,9 @@ def evaluate(model, loader, criterion, device, image_transform):
 
 
 def main():
+    training_mode = "kd"
+    temperature = 2.0
+    alpha = 0.5
     seed = 0
     torch.manual_seed(seed)
     torch.backends.cudnn.deterministic = True
@@ -65,6 +70,14 @@ def main():
         download= False,
     )
     train_dataset = as_tensor_dataset(train_dataset)
+    if training_mode == "kd":
+        project_root = data_dir.parent
+        teacher_seed = selected_teacher_seed(project_root)
+        logits_path = project_root / "results" / f"teacher_train_logits_seed_{teacher_seed}.pt"
+        cache = torch.load(logits_path, map_location="cpu", weights_only=True)
+
+        images, labels = train_dataset.tensors
+        train_dataset = TensorDataset(images, labels, cache["logits"])
 
     # Recreate the original shuffle for each epoch, independently of the persistent workers.
     shuffled_indices = DataLoader(
@@ -97,7 +110,7 @@ def main():
     model.to(device)
 
     criterion = torch.nn.CrossEntropyLoss()
-    optimizer = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.0001)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.0003, weight_decay=0.0001)
 
 
 
@@ -108,61 +121,101 @@ def main():
 
     # csv
     seed_folder = f"seed_{seed}"
-    checkpoint_path = data_dir.parent / "checkpoints" / "student_baseline_1.7K_val1709_lr_0.001_try3" / seed_folder / "best.pt"
-    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+    run_stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    run_name = f"student_{training_mode}_1.7K_val1709"
 
-    history_path = data_dir.parent / "results" / "student_baseline_1.7K_val1709_lr_0.001_try3" / seed_folder / "history.csv"
+    if training_mode == "kd":
+        run_name += f"_teacher_{teacher_seed}_T{temperature:g}_alpha{alpha:g}"
+
+    run_name += f"_{run_stamp}"
+
+    checkpoint_path = data_dir.parent / "checkpoints" / run_name / seed_folder / "best.pt"
+    history_path = data_dir.parent / "results" / run_name / seed_folder / "history.csv"
+
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     history_path.parent.mkdir(parents=True, exist_ok=True)
 
     with history_path.open("w", newline="", encoding="utf-8") as file:
-        csv.writer(file).writerow(
-            ["epoch", "train_loss", "val_loss", "val_balanced_accuracy"]
-        )
+        csv.writer(file).writerow([
+            "epoch",
+            "train_loss",
+            "val_loss",
+            "val_balanced_accuracy",
+            "train_ce",
+            "train_kd_scaled",
+        ])
 
     for epoch in range(1, max_epochs + 1):
         model.train()
 
-        total_loss=0
-        total_samples=0
+        total_loss = 0.0
+        total_ce = 0.0
+        total_kd_scaled = 0.0
+        total_samples = 0
 
-        for images, labels in tqdm(train_loader, desc="Training"):
+        for batch in tqdm(train_loader, desc="Training"):
+            images, labels = batch[:2]
             images = image_transform(images.to(device, non_blocking=True))
             labels = labels.to(device, non_blocking=True).reshape(-1).long()
 
             optimizer.zero_grad()
-            Logits = model(images)
-            loss = criterion(Logits, labels)
+            student_logits = model(images)
+
+            if training_mode == "baseline":
+                ce = criterion(student_logits, labels)
+                loss = ce
+                kd_scaled = None
+            elif training_mode == "kd":
+                teacher_logits = batch[2].to(device, non_blocking=True)
+                loss, ce, kd_scaled = distillation_loss(
+                    student_logits,
+                    teacher_logits,
+                    labels,
+                    temperature=temperature,
+                    alpha=alpha,
+                )
+            else:
+                raise ValueError(f"Unknown training mode: {training_mode}")
+
             loss.backward()
             optimizer.step()
-            batch_size= labels.size(0)
+
+            batch_size = labels.size(0)
             total_loss += loss.item() * batch_size
+            total_ce += ce.item() * batch_size
+            if kd_scaled is not None:
+                total_kd_scaled += kd_scaled.item() * batch_size
             total_samples += batch_size
 
         average_loss = total_loss / total_samples
-        val_loss, val_balanced_accuracy = evaluate(model, val_loader, criterion, device, image_transform)
+        average_ce = total_ce / total_samples
+        average_kd_scaled = (
+            total_kd_scaled / total_samples if training_mode == "kd" else None
+        )
+        val_loss, val_balanced_accuracy = evaluate(
+            model, val_loader, criterion, device, image_transform
+        )
 
         print(f"Average training loss: {average_loss:.4f}")
         print(f"Average validation loss: {val_loss:.4f}")
         print("Validation Balanced Accuracy:")
         print(val_balanced_accuracy)
 
-        # Write results to CSV
         with history_path.open("a", newline="", encoding="utf-8") as file:
             csv.writer(file).writerow([
                 epoch,
                 average_loss,
                 val_loss,
-                val_balanced_accuracy
+                val_balanced_accuracy,
+                average_ce,
+                average_kd_scaled,
             ])
-
-        # Check if the current model is the best so far
         if val_balanced_accuracy > best_score:
             best_score = val_balanced_accuracy
             epochs_without_improvement = 0
             torch.save(model.state_dict(), checkpoint_path)
         else:
             epochs_without_improvement += 1
-
         # Early stopping
         if epochs_without_improvement >= patience:
             print("Early stopping triggered.")
