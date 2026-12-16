@@ -1,4 +1,5 @@
 # Knowledge Distillation for Blood Cell Classification
+**Created by Liora Zuckerman and Itay Naori.**
 
 An academic Deep Learning project investigating whether output-based Knowledge Distillation improves a small CNN compared with conventional training of the same architecture on BloodMNIST.
 
