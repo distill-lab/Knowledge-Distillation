@@ -7,7 +7,7 @@ An academic Deep Learning project investigating whether output-based Knowledge D
 - **Fixed teacher:** pretrained DenseNet-121 selected on the shared 1,709-image validation subset. The active seed is in `configs/teachers.json`.
 - **Planned student:** four convolutional blocks, global average pooling, and an eight-class linear head.
 - **Primary metric:** Balanced Accuracy; supplementary Accuracy, per-class analysis, model size, and inference latency.
-- **Current status:** environment and pretrained teacher verified. Student training and KD experiments have not been implemented or run.
+- **Current status:** environment and pretrained teacher verified. Baseline and output-based KD student training are implemented in `src/train_students.py`. Baseline runs (seeds 11/22/33) and KD runs (T/alpha search on seed 0; T=1, alpha=0.5 on seeds 11/22/33) are saved in `results/`. Student test-set evaluation has not been run yet.
 
 ## One central notebook
 
