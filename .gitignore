@@ -6,4 +6,3 @@ checkpoints/
 *.pth
 *.pt
 .env
-results/student_kd_1.7K_val1709_teacher_265017005_T2_alpha0.5_20261214_145755_450471/seed_0/history.csv
