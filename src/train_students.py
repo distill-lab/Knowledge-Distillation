@@ -45,10 +45,11 @@ def evaluate(model, loader, criterion, device, image_transform):
 
 
 def main():
-    training_mode = "kd"
-    temperature = 2.0
+    training_mode = "kd"  # Change to "baseline" for standard training without distillation
+    temperature = 1.0
     alpha = 0.5
-    seed = 0
+    seed = 33
+    standardize_logits = False
     torch.manual_seed(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
@@ -115,7 +116,7 @@ def main():
 
 
     max_epochs = 200
-    patience = 15
+    patience = 30
     best_score = float("-inf")
     epochs_without_improvement = 0
 
@@ -126,6 +127,8 @@ def main():
 
     if training_mode == "kd":
         run_name += f"_teacher_{teacher_seed}_T{temperature:g}_alpha{alpha:g}"
+        if standardize_logits:
+            run_name += "_standardized"
 
     run_name += f"_{run_stamp}"
 
@@ -173,6 +176,7 @@ def main():
                     labels,
                     temperature=temperature,
                     alpha=alpha,
+                    standardize_logits=standardize_logits
                 )
             else:
                 raise ValueError(f"Unknown training mode: {training_mode}")
