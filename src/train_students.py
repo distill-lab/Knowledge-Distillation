@@ -18,6 +18,19 @@ def as_tensor_dataset(dataset):
     return TensorDataset(images, labels)
 
 
+def labeled_subset_mask(labels, fraction, split_seed):
+    """Pick `fraction` of the images from each class. Returns a True/False mask: True = label kept."""
+    generator = torch.Generator().manual_seed(split_seed)
+    labels = labels.reshape(-1)
+    mask = torch.zeros(len(labels), dtype=torch.bool)
+    for c in labels.unique():
+        class_idx = (labels == c).nonzero(as_tuple=True)[0]     # positions of images of class c
+        n_keep = max(1, round(fraction * len(class_idx)))       # 10% of this class
+        perm = torch.randperm(len(class_idx), generator=generator)
+        mask[class_idx[perm[:n_keep]]] = True                   # mark the chosen ones
+    return mask
+
+
 def evaluate(model, loader, criterion, device, image_transform):
     model.eval()
     Val_loss_sum=0
@@ -50,6 +63,8 @@ def main():
     alpha = 0.5
     seed = 33
     standardize_logits = False
+    label_fraction = 0.1      # share of train images that keep their true label
+    split_seed = 2026         # fixed: the same 10% in every experiment
     torch.manual_seed(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
@@ -70,15 +85,36 @@ def main():
         as_rgb=True,
         download= False,
     )
+    
     train_dataset = as_tensor_dataset(train_dataset)
-    if training_mode == "kd":
+    images, labels = train_dataset.tensors
+    labeled_mask = labeled_subset_mask(labels, label_fraction, split_seed)
+    print(f"Labeled images: {int(labeled_mask.sum())} / {len(labeled_mask)}")
+    
+    
+    if training_mode in ("kd", "pseudo_hard", "pseudo_soft"):
         project_root = data_dir.parent
         teacher_seed = selected_teacher_seed(project_root)
         logits_path = project_root / "results" / f"teacher_train_logits_seed_{teacher_seed}.pt"
         cache = torch.load(logits_path, map_location="cpu", weights_only=True)
 
-        images, labels = train_dataset.tensors
+    if training_mode == "baseline":
+        train_dataset = TensorDataset(images[labeled_mask], labels[labeled_mask])
+    elif training_mode == "kd":
         train_dataset = TensorDataset(images, labels, cache["logits"])
+    elif training_mode == "pseudo_hard":
+        teacher_labels = cache["logits"].argmax(dim=1).reshape(-1, 1).to(labels.dtype)
+        mixed_labels = torch.where(labeled_mask.reshape(-1, 1), labels, teacher_labels)
+        teacher_acc = (teacher_labels[~labeled_mask] == labels[~labeled_mask]).float().mean()
+        print(f"Teacher label accuracy on the unlabeled part: {teacher_acc:.4f}")
+        train_dataset = TensorDataset(images, mixed_labels)
+    elif training_mode == "pseudo_soft":
+        teacher_probs = torch.softmax(cache["logits"].float(), dim=1)
+        true_one_hot = torch.nn.functional.one_hot(labels.reshape(-1).long(), num_classes=8).float()
+        soft_targets = torch.where(labeled_mask.reshape(-1, 1), true_one_hot, teacher_probs)
+        train_dataset = TensorDataset(images, labels, soft_targets)
+    else:
+        raise ValueError(f"Unknown training mode: {training_mode}")
 
     # Recreate the original shuffle for each epoch, independently of the persistent workers.
     shuffled_indices = DataLoader(
@@ -124,11 +160,16 @@ def main():
     seed_folder = f"seed_{seed}"
     run_stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_name = f"student_{training_mode}_1.7K_val1709"
+    if label_fraction < 1.0:
+        run_name += f"_labels{label_fraction:g}"
 
     if training_mode == "kd":
         run_name += f"_teacher_{teacher_seed}_T{temperature:g}_alpha{alpha:g}"
         if standardize_logits:
             run_name += "_standardized"
+
+    if training_mode in ("pseudo_hard", "pseudo_soft"):
+        run_name += f"_teacher_{teacher_seed}"
 
     run_name += f"_{run_stamp}"
 
@@ -164,7 +205,7 @@ def main():
             optimizer.zero_grad()
             student_logits = model(images)
 
-            if training_mode == "baseline":
+            if training_mode in ("baseline", "pseudo_hard"):
                 ce = criterion(student_logits, labels)
                 loss = ce
                 kd_scaled = None
@@ -178,6 +219,11 @@ def main():
                     alpha=alpha,
                     standardize_logits=standardize_logits
                 )
+            elif training_mode == "pseudo_soft":
+                soft_targets = batch[2].to(device, non_blocking=True)
+                ce = criterion(student_logits, soft_targets)
+                loss = ce
+                kd_scaled = None
             else:
                 raise ValueError(f"Unknown training mode: {training_mode}")
 
