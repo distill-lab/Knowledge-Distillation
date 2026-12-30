@@ -1,18 +1,18 @@
-# ניסוי 10% התוויות של איתי
+# Itay's 10% labels experiment
 
-בניסוי הזה רק ל־10% מתמונות האימון יש תווית אמיתית, 1,195 מתוך 11,959 תמונות. הבחירה מרובדת לפי מחלקה עם `split_seed=2026`, ולכן אותן תמונות מתויגות בכל הריצות.
+In this experiment only 10% of the training images keep their true label (1,195 of 11,959 images). The subset is stratified by class with `split_seed=2026`, so the same images are labeled in every run.
 
-בכל הריצות התלמיד הוא המודל הקטן עם `1.7K` פרמטרים, הוולידציה כוללת 1,709 תמונות, המורה הוא `teacher_seed=265017005` וערך ה־`patience` הוא 15.
+All runs use the small `1.7K`-parameter student, the filtered validation set of 1,709 images, teacher `teacher_seed=265017005`, and early stopping with `patience=30` (max 200 epochs).
 
-## השיטות
+## Methods
 
-| תיקייה | מה התלמיד מקבל על 90% התמונות הלא מתויגות |
+| Folder | What the student gets for the 90% unlabeled images |
 |---|---|
-| `baseline` | כלום: מתאמן רק על 10% המתויגות |
-| `pseudo_hard` | את המחלקה שהמורה בחר, כתווית חד־משמעית |
-| `pseudo_soft` | את וקטור ההסתברויות המלא של המורה |
+| `baseline` | Nothing: trains only on the labeled 10% |
+| `pseudo_hard` | The teacher's predicted class, as a hard label |
+| `pseudo_soft` | The teacher's full probability vector |
 
-בכל השיטות יש איבר אחד של CrossEntropy, בלי `alpha` ובלי טמפרטורה. המורה לא מוסיף מידע לתווית קיימת כמו ב־KD, אלא ממלא תווית שחסרה.
+All methods use a single CrossEntropy term, with no `alpha` and no temperature. Unlike standard KD, the teacher does not add information on top of an existing label; it fills in a label that is missing.
 
 ```text
 pseudo_hard:  unlabeled image target = [0, 1, 0, 0, 0, 0, 0, 0]            (teacher's class)
@@ -20,19 +20,19 @@ pseudo_soft:  unlabeled image target = [0.002, 0.991, 0.004, 0.001, ...]  (teach
 labeled 10%:  in both modes          = [0, 0, 0, 1, 0, 0, 0, 0]            (true label)
 ```
 
-## סיכום לפי שיטה
+## Summary by method
 
-| שיטה | ממוצע שיא דיוק מאוזן | סטיית תקן | ריצות |
+| Method | Mean best val balanced accuracy | Std | Runs |
 |---|---:|---:|---:|
 | `baseline` | 85.19% | 1.12% | 3 |
 | `pseudo_hard` | 94.73% | 1.36% | 3 |
 | `pseudo_soft` | 95.25% | 0.81% | 3 |
 
-לשם השוואה, התלמיד שאומן על כל התוויות האמיתיות הגיע בממוצע ל־93.79%.
+For reference, the student trained on all true labels reached a mean of 93.79%.
 
-## כל הריצות
+## All runs
 
-| שיטה | Seed | שיא דיוק מאוזן | אפוק שיא | אפוק סיום | יומן |
+| Method | Seed | Best val balanced accuracy | Peak epoch | Last epoch | Log |
 |---|---:|---:|---:|---:|---|
 | `baseline` | 11 | 86.34% | 199 | 200 | [20261230_065536_642688](baseline/20261230_065536_642688/seed_11/history.csv) |
 | `baseline` | 22 | 85.12% | 199 | 200 | [20261230_065948_372956](baseline/20261230_065948_372956/seed_22/history.csv) |
@@ -44,9 +44,9 @@ labeled 10%:  in both modes          = [0, 0, 0, 1, 0, 0, 0, 0]            (true
 | `pseudo_soft` | 22 | 96.18% | 186 | 200 | [20261230_105923_851598](pseudo_soft/20261230_105923_851598/seed_22/history.csv) |
 | `pseudo_soft` | 33 | 94.90% | 195 | 200 | [20261230_112440_076606](pseudo_soft/20261230_112440_076606/seed_33/history.csv) |
 
-## הסתייגויות
+## Caveats
 
-- המורה אומן על כל סט האימון, כולל 90% התמונות שנחשבות כאן לא מתויגות. לכן התוויות שלו עליהן נכונות ב־99.99%, והתוצאות של שתי שיטות המורה אופטימיות.
-- ריצות ה־baseline עברו בכל אפוק על פי 10 פחות צעדי אימון, והגיעו לתקרה של 200 אפוקים כשהציון עוד עלה.
-- כל הערכים הם דיוק מאוזן על הוולידציה. עדיין לא הרצנו את התלמידים על סט הבדיקה.
-- הקובץ `best.pt` של כל ריצה נשמר ב־Drive בתיקייה `Labels10_results` של הפרויקט.
+- The teacher was trained on the full training set, including the 90% treated here as unlabeled. Its labels on those images are 99.99% correct, so the `pseudo_hard` and `pseudo_soft` results are optimistic.
+- `baseline` runs see about 10x fewer training steps per epoch, and they hit the 200-epoch cap while validation accuracy was still rising.
+- All numbers are validation balanced accuracy. The students have not been evaluated on the test set yet.
+- Each run's `best.pt` checkpoint is stored in the project's shared Drive folder, under `Labels10_results`.
